@@ -1,0 +1,25 @@
+name: riyadh-suhi
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - earthengine-api
+  - geemap
+  - geopandas
+  - rasterio
+  - rioxarray
+  - xarray
+  - numpy
+  - pandas
+  - pyarrow
+  - scipy
+  - statsmodels
+  - scikit-learn
+  - xgboost=2.1.4          # CUDA 12 build: the 3.x wheels need CUDA 13, which the Quadro P2000 (Pascal) and driver 573.71 do not support (D-40)
+  - shap
+  - pymannkendall
+  - libpysal
+  - esda
+  - matplotlib
+  - pyyaml
+  - jupyterlab

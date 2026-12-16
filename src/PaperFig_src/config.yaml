@@ -1,0 +1,373 @@
+# Configuration of the stand-alone figure package, written by src/python/24_paperfig_package.py
+# from src/config.yaml. Only the keys the figure scripts read; paths are relative to this folder.
+# Do not edit here: change src/config.yaml and run 24_paperfig_package.py again.
+crs:
+  working: EPSG:32638
+  boundary_source: EPSG:3857
+  geographic: EPSG:4326
+paths:
+  tables: Data/tables
+  maps: Data/rasters
+  boundary_shp: Data/boundary/Riyadh_City.shp
+  figures: Figures
+lulc:
+  epochs:
+  - 1989
+  - 2001
+  - 2013
+  - 2025
+  epoch_titles:
+    1989: Late-1980s baseline
+    2001: Turn-of-century expansion
+    2013: Pre-Metro, pre-Vision 2030 city
+    2025: Vision 2030 / Green Riyadh era
+  analysis_map: Data/rasters/lulc_{tag}_tc.tif
+  rf_trees: 500
+  majority_filter_kernel: 3
+  reference_sample:
+    gate:
+      overall_min: 0.85
+      builtup_ua_min: 0.8
+lst:
+  years:
+  - 1989
+  - 2025
+  landsat_dir: Data/rasters
+  validation:
+    gate_rmse_k: 2.0
+modis:
+  years:
+  - 2003
+  - 2025
+suhi:
+  reference_zone_map: Data/rasters/suhi_reference_zone.tif
+  figure_fixed_map_epochs:
+  - 2001
+  - 2025
+  reference_sensitivity:
+    elevation_bin_m: 50
+    series_table: Data/tables/T_suhi_reference_sensitivity.csv
+    trend_table: Data/tables/T4_trends_reference_sensitivity.csv
+thermal_zones:
+  zone_dir: Data/rasters
+pixel_trend:
+  out_name: lst_sen_slope_{variant}.tif
+hotspot:
+  epochs:
+  - 1989
+  - 2001
+  - 2013
+  - 2025
+  distance_band_m: 2000
+attribution:
+  dem_dir: Data/dem
+  dem_tiles:
+  - N24_00_E045_00
+  - N24_00_E046_00
+  - N24_00_E047_00
+  - N25_00_E045_00
+  - N25_00_E046_00
+  - N25_00_E047_00
+  osm_file: Data/osm/riyadh_major_roads.geojson
+  city_centre_lonlat:
+  - 46.7167
+  - 24.6333
+  cv_block_m: 10000
+  shap_groups:
+    land_cover:
+    - frac_built
+    - frac_veg
+    - frac_barren
+    - frac_water
+    spectral:
+    - NDVI
+    - NDBI
+    - BSI
+    - MNDWI
+    - albedo
+    terrain:
+    - elevation
+    location:
+    - dist_major_road
+    - dist_city_centre
+  modis_epochs:
+  - 2013
+  - 2025
+  threshold_predictors:
+  - NDVI
+  - frac_veg
+  - frac_built
+figures:
+  formats:
+  - pdf
+  - png
+  dpi: 600
+  font: Arial
+  font_size: 7
+  width_single_mm: 90
+  width_double_mm: 190
+  show_notes: false
+  colors:
+    day: '#f47230'
+    night: '#257de0'
+    epoch_ramp:
+    - '#e6a532'
+    - '#dc5f3c'
+    - '#b8306f'
+    - '#5b3a9e'
+    landsat: '#2a7f62'
+    from_barren: '#cfa555'
+    gain: '#d6604d'
+    loss: '#4393c3'
+    not_sig: '#cfcfcf'
+    groups:
+      land_cover: '#4d9221'
+      spectral: '#2b7bba'
+      terrain: '#d08c2e'
+      location: '#8e3b9f'
+    ink: '#191919'
+    ink_secondary: '#666666'
+    grid: '#e7e7e7'
+    axis: '#c2c2c2'
+  predictor_labels:
+    frac_built: Built-up fraction
+    frac_veg: Vegetation fraction
+    frac_barren: Barren fraction
+    frac_water: Water fraction
+    NDVI: NDVI
+    NDBI: NDBI
+    BSI: BSI
+    MNDWI: MNDWI
+    albedo: Albedo
+    elevation: Elevation
+    dist_major_road: Distance to major road
+    dist_city_centre: Distance to city centre
+  group_labels:
+    land_cover: Land-cover fractions
+    spectral: Spectral indices and albedo
+    terrain: Terrain
+    location: Location
+  shap_maps:
+    landsat:
+      datasets:
+      - landsat90_1989
+      - landsat90_2001
+      - landsat90_2013
+      - landsat90_2025
+      titles:
+      - '1989'
+      - '2001'
+      - '2013'
+      - '2025'
+      rows:
+        group_land_cover: 0.5
+        NDVI: 0.8
+        dist_city_centre: 1.0
+    modis:
+      datasets:
+      - modis1km_2013_day
+      - modis1km_2013_night
+      - modis1km_2025_day
+      - modis1km_2025_night
+      titles:
+      - 2013 day
+      - 2013 night
+      - 2025 day
+      - 2025 night
+      rows:
+        frac_built: 0.5
+        MNDWI: 1.0
+        dist_city_centre: 2.0
+    class_fractions:
+    - 0.2
+    - 0.5
+    - 1.0
+    cmap: RdBu_r
+    nodata_color: '#bdbdbd'
+    scale_bar_km: 20
+  maps:
+    lulc_colors:
+      1: '#b2182b'
+      2: '#4d9221'
+      3: '#f2e6cf'
+      4: '#2166ac'
+    lulc_labels:
+      1: Built-up
+      2: Vegetation
+      3: Barren
+      4: Water
+    lst_band: LST_ged
+    lst_breaks_C:
+    - 44
+    - 46
+    - 48
+    - 50
+    - 52
+    - 54
+    - 56
+    lst_cmap: YlOrRd
+    trend_relative_breaks:
+    - -1.0
+    - -0.5
+    - -0.25
+    - 0.25
+    - 0.5
+    - 1.0
+    trend_absolute_breaks:
+    - 1.0
+    - 1.5
+    - 2.0
+    - 2.5
+    - 3.0
+    trend_variants:
+    - relative
+    - absolute
+    zone_labels:
+    - Extreme cool (z < -2)
+    - Strong cool (-2 to -1)
+    - Weak cool (-1 to 0)
+    - Weak hot (0 to 1)
+    - Strong hot (1 to 2)
+    - Extreme hot (z > 2)
+    zone_cmap: RdBu_r
+    gi_colors:
+      hot: '#b2182b'
+      cold: '#2166ac'
+      ns: '#e0e0e0'
+    nonsig_color: '#d9d9d9'
+    nodata_color: '#969696'
+    urban_crop_margin_m: 3000
+    scale_bar_km:
+      aoi: 20
+      urban: 5
+  study_area:
+    width_ratio_a: 0.31
+    gap_in: 0.42
+    frame_color: '#1a1a1a'
+    box_color: '#d7301f'
+    graticule_color: '#9a9a9a'
+    dem_res_m: 30
+    dem_colors:
+    - '#f7f1e1'
+    - '#ecdcb4'
+    - '#dcc08a'
+    - '#c69e62'
+    - '#a27445'
+    - '#74502f'
+    hillshade:
+      azimuth: 315
+      altitude: 45
+      vert_exag: 2.5
+    margin_frac: 0.02
+    extra_right_frac: 0.07
+    graticule_deg: 0.2
+    road_color: '#4d4d4d'
+    reference_color: '#2166ac'
+    reference_hatch: //////
+    core_color: '#b2182b'
+    centre_color: '#ffffff'
+    boundary_lw: 0.9
+    scale_bar_km: 20
+    cbar_box:
+    - 0.04
+    - 0.09
+    - 0.26
+    - 0.032
+    locator:
+      countries_shp: Data/natural_earth/ne_10m_admin_0_countries.shp
+      country_a3: SAU
+      regions_shp: Data/regions/sa.shp
+      region_name: Ar Riyad
+      crs: +proj=laea +lat_0=23 +lon_0=46 +datum=WGS84 +units=m
+      lonlat_box:
+      - 31
+      - 60
+      - 12
+      - 33
+      graticule_deg: 10
+      scale_bar_km: 500
+      sea_color: '#dbe8f4'
+      land_color: '#ffffff'
+      border_color: '#8c8c8c'
+      country_color: '#f3e5c8'
+      region_color: '#dfc28e'
+      region_line: '#c4a878'
+      aoi_color: '#1a1a1a'
+      box_pad_deg: 0.35
+      sea_text: '#3b6a99'
+      labels:
+      - - SAUDI ARABIA
+        - 43.6
+        - 22.6
+        - 0
+        - main
+      - - Iraq
+        - 43.2
+        - 32.0
+        - 0
+        - country
+      - - Iran
+        - 54.6
+        - 31.0
+        - 0
+        - country
+      - - Egypt
+        - 32.8
+        - 26.2
+        - 0
+        - country
+      - - Sudan
+        - 33.6
+        - 18.6
+        - 0
+        - country
+      - - Yemen
+        - 46.8
+        - 15.3
+        - 0
+        - country
+      - - Oman
+        - 57.3
+        - 21.0
+        - 0
+        - country
+      - - UAE
+        - 54.3
+        - 23.7
+        - 0
+        - country
+      - - Red Sea
+        - 38.5
+        - 20.2
+        - -60
+        - sea
+      - - Persian Gulf
+        - 51.6
+        - 27.1
+        - -30
+        - sea
+      - - Arabian Sea
+        - 56.4
+        - 16.2
+        - 0
+        - sea
+  workflow:
+    terminator: '#1f3a5f'
+    data:
+    - '#e3edf7'
+    - '#3a6ea5'
+    process:
+    - '#ffffff'
+    - '#1f3a5f'
+    decision:
+    - '#fcefd9'
+    - '#b7791f'
+    output:
+    - '#e4f2ea'
+    - '#2f7d55'
+    band:
+    - '#f2f5f9'
+    - '#fafbfc'
+    strip: '#334e68'
+    connector: '#4a5568'
+    ink: '#1a202c'

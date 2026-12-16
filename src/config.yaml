@@ -1,0 +1,438 @@
+# Single source of truth for paths, parameters and thresholds.
+# Change values here, never inside scripts. Log methodological changes in docs/04-decisions.md.
+
+project:
+  name: riyadh-suhi
+  author: Muhammad Shahid Usman
+  seed: 42
+
+paths:
+  root: "E:/Projects/Surface_Urban_Heat"
+  raw: data/raw
+  interim: data/interim
+  processed: data/processed
+  external: data/external
+  boundary_shp: "data/raw/boundary/Riyadh_City.shp"   # stored in EPSG:3857, reproject on read (file name has an underscore)
+  tables: outputs/tables
+  figures: outputs/figures
+  maps: outputs/maps
+
+gee:
+  project: ee-shahidusmaninfo
+  aoi_asset: projects/ee-shahidusmaninfo/assets/Riyadh_city
+  drive_folder: Riyadh_SUHI
+  collections:
+    l5: LANDSAT/LT05/C02/T1_L2
+    l7: LANDSAT/LE07/C02/T1_L2
+    l8: LANDSAT/LC08/C02/T1_L2
+    l9: LANDSAT/LC09/C02/T1_L2
+    modis_lst: MODIS/061/MYD11A2
+    s2: COPERNICUS/S2_SR_HARMONIZED
+    ghsl_height: JRC/GHSL/P2023A/GHS_BUILT_H
+    dem: COPERNICUS/DEM/GLO30
+    aster_ged: NASA/ASTER_GED/AG100_003           # bare-soil emissivity (D-06)
+
+crs:
+  working: EPSG:32638      # WGS 84 / UTM zone 38N
+  boundary_source: EPSG:3857
+  geographic: EPSG:4326
+
+bands:
+  L5: {blue: SR_B1, green: SR_B2, red: SR_B3, nir: SR_B4, swir1: SR_B5, swir2: SR_B7, thermal: ST_B6}
+  L7: {blue: SR_B1, green: SR_B2, red: SR_B3, nir: SR_B4, swir1: SR_B5, swir2: SR_B7, thermal: ST_B6}
+  L8: {blue: SR_B2, green: SR_B3, red: SR_B4, nir: SR_B5, swir1: SR_B6, swir2: SR_B7, thermal: ST_B10}
+  L9: {blue: SR_B2, green: SR_B3, red: SR_B4, nir: SR_B5, swir1: SR_B6, swir2: SR_B7, thermal: ST_B10}
+
+landsat:
+  season_months: [6, 7, 8]
+  max_scene_cloud: 30          # CLOUD_COVER filter before pixel masking (percent)
+  qa_mask_bits: {fill: 0, dilated_cloud: 1, cirrus: 2, cloud: 3, shadow: 4}
+  mask_saturation:            # D-18
+    lst: thermal_band_only    # QA_RADSAT thermal bit; ~0 in 01b, so effectively QA_PIXEL only
+    lulc: none                # L5 SWIR1 (Band 5) saturates on ~25% of AOI; keep pixels, export a saturation-count layer
+  radsat_unmask_zero: true    # always unmask QA_RADSAT before bit tests
+  sr_scale: 0.0000275
+  sr_offset: -0.2
+  st_scale: 0.00341802
+  st_offset: 149.0
+  l7_slc_off_date: "2003-05-31"
+  composite: median
+  scale_m: 30
+
+lulc:
+  epochs: [1989, 2001, 2013, 2025]   # equal 12-year spacing (D-16); titles below are used verbatim in all outputs
+  epoch_titles:                # exact titles (D-16)
+    1989: Late-1980s baseline
+    2001: Turn-of-century expansion
+    2013: Pre-Metro, pre-Vision 2030 city
+    2025: Vision 2030 / Green Riyadh era
+  epoch_sensors:
+    1989: [L5]
+    2001: [L5, L7]            # L7 SLC-on only (before 2003-05-31)
+    2013: [L8]                # L7 excluded (SLC-off)
+    2025: [L8, L9]
+  epoch_scene_list: data/interim/epoch_scene_list.csv
+  frozen_map: "data/processed/lulc_{tag}.tif"   # frozen, validated maps (copied 2026-12-15 from data/interim/LULC/02_lulc_<TAG>.tif; read-only)
+  temporal_consistency:        # D-30
+    rule: barren_after_builtup_to_builtup   # built-up in an earlier epoch and barren later -> built-up; built-up -> vegetation/water kept
+    script: src/python/02b_temporal_consistency.py
+  analysis_map: "data/processed/lulc_{tag}_tc.tif"   # corrected maps used for transitions and all Phase 4-5 analysis
+  transitions_script: src/python/03_transitions.py   # task 2.6; corrected mapped maps (D-29, D-30)
+  max_scene_cloud_epoch: 10
+  epoch_window_years: 0        # epoch composites use only that year's listed scenes
+  classes: {1: built_up, 2: vegetation, 3: barren, 4: water}
+  features: [blue, green, red, nir, swir1, swir2, NDVI, NDBI, MNDWI, BSI, UI]
+  rf_trees: 500
+  majority_filter_kernel: 3
+  training_points_per_class: 300   # TODO confirm after first epoch
+  reference_sample:               # D-26; script src/gee/04_reference_sample.js
+    method: stratified_random
+    allocation: {1: 100, 2: 75, 3: 208, 4: 75}   # 458 points per epoch
+    u_expected: {1: 0.85, 2: 0.80, 3: 0.95, 4: 0.90}
+    target_overall_se: 0.015      # predicted 0.0138-0.0145 for the four epochs
+    exclude_from_training_m: 30   # D-28: was 90; 90 m removed 15.9% of the E4 water stratum, 30 m 3.3%
+    seed: 42
+    confidence: 0.95
+    reference_dir: data/raw/reference   # locked labels 04_ref_<TAG>_labelled.csv; key in key/
+    validated_epochs: [2013, 2025]      # D-29: no contemporaneous reference imagery for 1989 and 2001
+    gate: {overall_min: 0.85, builtup_ua_min: 0.80}   # research plan Phase 2 gate
+    script_accuracy: src/python/02_accuracy_area.py
+
+lst:
+  years: [1989, 2025]          # every summer inclusive (locked; D-21)
+  landsat_dir: data/interim/LST_Landsat   # lst_summer_<YEAR>.tif, bands LST_ged, LST_ndvi, ST_c2, n_valid
+  sensor_by_period:             # D-17
+    L5: [1989, 2002]
+    L7: [2003, 2012]            # SLC-off; gap-aware multi-date, two-path median
+    L8: [2013, 2025]
+    L9: [2022, 2025]
+  min_valid_obs_per_pixel: 2      # D-24: per-pixel products mask n_valid < 2
+  exclude_from_per_pixel: [2003, 2010]   # D-24
+  incomplete_years: [2003, 2010]   # <90% of AOI with >= 1 clear view (v2 inventory): sensitivity test without them
+  thin_years: [1993, 1997, 2006, 2009, 2011]   # < 60% of AOI with >= 3 clear views (v2): flag in trend analysis
+  method: single_channel_jimenez_munoz
+  emissivity:
+    method: aster_ged_soil     # D-06; bare-soil endmember from ASTER GED v3
+    sensitivity_method: ndvi_threshold   # Sobrino et al. (2004), reported as sensitivity
+    ndvi_soil: 0.2
+    ndvi_veg: 0.5
+    e_soil: 0.966              # used only in the ndvi_threshold sensitivity run
+    e_veg: 0.973
+  units: celsius
+  atmospheric_functions: c2_l2_layers   # D-22: psi1 = 1/ST_ATRAN, psi2 = -ST_DRAD - ST_URAD/ST_ATRAN, psi3 = ST_DRAD (scales 0.0001, 0.001, 0.001)
+  water_vapour: none                    # D-22 superseded D-20 water-vapour polynomials (ERA5/NCEP no longer used)
+  thermal_input: landsat_c02_t1_toa    # brightness temperature joined to the L2 scene by system:index (D-20)
+  scripts: [src/gee/05_lst_landsat.js, src/gee/06_lst_modis.js]
+  validation:
+    compare_with: [landsat_c2_st, modis_myd11a2]
+    gate_rmse_k: 2.0          # D-20: per-scene RMSE against the C2 ST product must stay below 2 K
+    scene_table: outputs/qc/lst_scene_stats_all_v2.csv   # per-scene LST_ged vs C2 ST on a 300 m grid (05_lst_landsat.js)
+    c2_agreement_table: outputs/tables/T_lst_c2_agreement.csv   # 04b_lst_c2_agreement.py: summary by sensor
+    max_time_offset_days: 1   # TODO review: MYD11A2 is an 8-day composite at 13:30, Landsat is about 10:00-10:30; daily Terra MOD11A1 (10:30) would be a closer same-day check
+
+modis:
+  years: [2003, 2025]
+  dir: data/interim/LST_MODIS            # modis_day_<YEAR>.tif, modis_night_<YEAR>.tif (EPSG:32638, 1 km)
+  bands: {day: LST_Day_1km, night: LST_Night_1km, qc_day: QC_Day, qc_night: QC_Night}
+  scale: 0.02
+  qc_accept: good_or_other_lst_err_le_2K   # D-23: QC bits 0-1 in {00,01} and bits 6-7 <= 01 (LST error <= 2 K)
+  scale_m: 1000
+
+thermal_zones:
+  method: normalized_index     # (LST - mean) / sd per summer
+  breaks_sd: [-2, -1, 0, 1, 2]
+  zone_names: [extreme_cool, strong_cool, weak_cool, weak_hot, strong_hot, extreme_hot]   # codes 1-6 (D-33)
+  zone_dir: data/processed/zones   # zones_<YEAR>.tif; script src/python/06_thermal_zones.py
+  hot_zones: [5, 6]            # strong_hot + extreme_hot (D-33 codes)
+  cool_zones: [1, 2]           # extreme_cool + strong_cool
+
+zone_correlation:              # task 4.6, D-37; script src/python/11_zone_landcover.py
+  method: spearman
+  cell_sizes_m: [1000, 5000]   # 5 km >= 2 x local LST range (D-32): inference scale for zone correlations
+  inference_cell_m: 5000
+  min_cell_valid_fraction: 0.8 # a cell needs >= 80 % of its 30 m pixels valid (zone > 0 and classified)
+  classes: [built_up, vegetation, barren, water]
+
+suhi:
+  rural_reference: stable_barren_ring   # D-31: barren in all four corrected maps, 2-10 km from the nearest 2025 built-up pixel
+  reference_edge_epoch: 2025
+  reference_zone_map: data/processed/suhi_reference_zone.tif
+  reference_zone_script: src/python/05_reference_zone.py
+  ring_inner_m: 2000
+  ring_outer_m: 10000
+  exclude_classes_in_ring: [built_up, vegetation, water]
+  builtup_epoch_rule: latest_at_or_before   # D-33: year t uses the corrected map of the latest epoch <= t
+  core_kernel: 3                 # core-pixel robustness series: 3 x 3 all built-up / all reference
+  modis_urban_min_share: 0.50    # D-33: 1 km cell counted as urban if >= 50 % built-up
+  modis_ref_min_share: 0.80      # D-33: 1 km cell counted as reference if >= 80 % in the reference zone
+  series_script: src/python/07_suhi_series.py
+  fixed_map_sensitivity_epochs: [2013, 2025, 2001, 1989]   # task 4.3: 07_suhi_series.py --fixed-epoch E; 2001 and 1989 added by D-43
+  figure_fixed_map_epochs: [2001, 2025]   # Figure 6c (20_fig_charts.py); D-43: existing urban land against the 2025 footprint
+  reference_sensitivity:         # D-43; script src/python/07b_suhi_reference_sensitivity.py (the D-31 zone stays the main reference)
+    script: src/python/07b_suhi_reference_sensitivity.py
+    builtup_maps: [latest, 1989, 2001, 2013, 2025]   # latest = builtup_epoch_rule
+    elevation_bin_m: 50          # reference weighted to the elevation distribution of built-up land
+    elevation_bin_sensitivity_m: [25, 100]   # multiples of 25 m
+    min_ref_px_per_stratum: 1000   # 30 m reference pixels (0.9 km2) needed in a stratum
+    min_ref_cells_per_bin: 5     # 1 km MODIS reference cells needed in an elevation bin
+    min_matched_share: 0.90      # a summer is left out of a variant when less built-up land than this has a matching reference
+    footprint_years: [2013, 2021]   # Landsat 8 only summers used to decode the WRS-2 path coverage from n_valid
+    path_coverage_map: data/processed/landsat_path_coverage.tif   # 1 = path 166 only, 2 = paths 165 and 166, 3 = path 165 only
+    series_table: outputs/tables/T_suhi_reference_sensitivity.csv
+    trend_table: outputs/tables/T4_trends_reference_sensitivity.csv
+    comparability_table: outputs/tables/T_reference_comparability.csv
+
+trend:
+  test: mann_kendall
+  variant: original            # locked (D-13)
+  sensitivity_exclude_years: [2003, 2010]
+  slope: sen
+  alpha: 0.05
+  slope_unit_years: 10         # report slopes per decade
+  l5_harmonise_offset_C: 0.49  # Phase 3: L5 bias vs C2 ST +0.84 K against L7-L9 +0.35 K (worklog 2026-12-07); subtracted from 1989-2002 in the harmonised run
+  l5_harmonise_years: [1989, 2002]
+  l89_only_years: [2013, 2025]  # Landsat 8/9 period, sensor-step sensitivity
+  modis_drift_end_year: 2021    # Aqua orbit-drift sensitivity: MODIS series ending 2021
+  scene_doy_weight: n_px        # mean scene day of year per summer, weighted by clear pixels (D-25 covariate)
+  scene_table: outputs/qc/lst_scene_stats_all_v2.csv
+  script: src/python/08_trends.py
+
+pixel_trend:                   # task 4.4, D-35; script src/python/09_pixel_trends.py
+  variants: [relative, absolute, absolute_harmonised, relative_no_l7, absolute_harmonised_no_l7]
+  # relative = LST minus the AOI mean of valid pixels in that summer (D-25: relative metrics lead)
+  # harmonised = trend.l5_harmonise_offset_C subtracted in trend.l5_harmonise_years
+  # *_no_l7 = without the Landsat 7 years lst.sensor_by_period.L7 (D-24 extra sensitivity)
+  min_year_fraction: 0.8       # a pixel needs valid LST (n_valid >= 2) in >= 80 % of the variant's years
+  fdr_q: 0.05                  # Benjamini-Hochberg band, beside the per-pixel |z| > 1.96 band
+  chunk_px: 50000
+  out_name: lst_sen_slope_{variant}.tif   # in paths.maps
+
+autocorr:                      # D-32; script src/python/05b_autocorrelation.py
+  years: [1989, 2001, 2013, 2025]   # LULC epoch years
+  max_lag_m: 20000
+  fine_until_m: 3000           # 90 m steps up to here
+  coarse_step_m: 500           # then 500 m steps
+  min_valid_30m_of_9: 5        # 90 m cell needs at least 5 valid 30 m pixels
+  model: nested_exponential    # nugget + local + regional structure (D-32)
+
+hotspot:
+  statistic: getis_ord_gi_star
+  weights: fixed_distance_band
+  distance_band_m: 2000        # D-32: local LST range 1.75-2.17 km (1989-2025), nested semivariogram
+  row_standardize: true
+  alpha: 0.05
+  z_threshold: 1.96            # locked (D-13)
+  persistence_map: true        # hotspot frequency across epochs (locked)
+  analysis_scale_m: 90
+  variable: LST_ged            # summer LST of the epoch year, 30 m aggregated to 90 m (autocorr.min_valid_30m_of_9, n_valid >= 2)
+  epochs: [1989, 2001, 2013, 2025]
+  annual_frequency: true       # D-36 sensitivity: hot-spot frequency over every summer except lst.exclude_from_per_pixel
+  domains: [aoi, urban]        # D-36: aoi = whole AOI (locked run); urban = fixed urban core below, same band and threshold
+  urban_domain_epoch: 2025     # urban core from this corrected map, one domain for all epochs
+  urban_core_window_m: 1000    # moving window for built-up density (11 x 11 cells at 90 m)
+  urban_core_min_builtup: 0.5  # core = density >= 50 %; largest contiguous patch, holes filled, clipped to the AOI
+  script: src/python/10_hotspots.py
+
+attribution:
+  grid_landsat_m: 90
+  grid_modis_m: 1000
+  predictors: [frac_built, frac_veg, frac_barren, frac_water, NDVI, NDBI, BSI, MNDWI,
+               albedo, elevation, dist_major_road, dist_city_centre]   # building_height dropped (D-38)
+  ancillary_script: src/python/12_ancillary_download.py
+  dem_tiles: [N24_00_E045_00, N24_00_E046_00, N24_00_E047_00, N25_00_E045_00, N25_00_E046_00, N25_00_E047_00]
+  dem_url: "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_{tile}_DEM/Copernicus_DSM_COG_10_{tile}_DEM.tif"
+  dem_dir: data/external/copernicus_dem_glo30
+  osm_overpass_urls: ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]   # tried in turn
+  osm_major_road_classes: [motorway, trunk, primary, secondary]   # plus their _link roads
+  osm_file: data/external/osm/riyadh_major_roads.geojson
+  osm_bbox_pad_deg: 0.1         # about 10 km beyond the AOI bounding box
+  predictor_composite: data/interim/predictors/07_predcomp_{tag}.tif   # D-39: saturated views masked (src/gee/07_predictor_composites.js)
+  max_valid_reflectance: 1.0    # D-39 amendment: views with any band > 1 dropped in GEE; 13_predictors.py also rejects > 1
+  albedo_liang2001: {blue: 0.356, red: 0.130, nir: 0.373, swir1: 0.085, swir2: 0.072, const: -0.0018}   # Liang (2001) TM/ETM+ shortwave; same band mapping for OLI (D-38)
+  min_valid_30m_of_9: 5         # 90 m cell: >= 5 valid 30 m pixels for LST, land cover and spectral predictors
+  min_valid_share_1km: 0.8      # 1 km MODIS cell: >= 80 % of its 30 m pixels valid
+  modis_epochs: [2013, 2025]    # day / night models: MODIS starts 2003, so only these epochs (D-38)
+  predictor_script: src/python/13_predictors.py
+  predictor_out: data/processed/predictors_{grid}_{epoch}.parquet   # grid = landsat90 or modis1km
+  city_centre_lonlat: [46.7167, 24.6333]   # Qasr Al-Hukm / Al-Masmak, confirmed by the author 2026-12-15
+  models: [random_forest, xgboost]
+  cv: spatial_block
+  cv_block_m: 10000            # D-40: OOF residual practical range 9.25 km (2013, 2025) > 5 km, so 10 km is the main block (D-32 confirmation step)
+  cv_block_sensitivity_m: 5000    # D-40: less conservative comparison (was the provisional main block, D-32)
+  cv_folds: 5
+  shap: tree_explainer
+  shap_outputs: [global_importance, interactions, dependence_thresholds]  # locked (D-13)
+  compare: [between_epochs, day_vs_night]  # locked (D-13)
+  sample_size: {xgboost: all, random_forest: 100000, ols: all, mean: all}   # D-40: landsat90 cells per model (seed 42); MODIS: all cells
+  xgb_device: cuda             # D-40: GPU; the script stops if XGBoost cannot see the GPU (no silent CPU fallback)
+  inner_folds: 3               # D-40: tuning folds (spatial blocks) inside each outer training set
+  grid_rf: {n_estimators: [500], max_features: [0.33, 0.66], min_samples_leaf: [5]}   # D-40: leaf 5 fixed (memory at 100k cells); max_features 0.33-0.66 chosen in the 20k run
+  grid_xgb: {n_estimators: [600], learning_rate: [0.05], max_depth: [3, 6, 9], min_child_weight: [1, 10],
+             subsample: [0.8], colsample_bytree: [0.8]}
+  residual_variogram_points: 5000   # OOF residual semivariogram (confirms cv_block_m, D-32)
+  residual_variogram_max_m: 20000
+  residual_variogram_step_m: 500
+  models_dir: data/processed/models
+  cv_script: src/python/15_models_cv.py
+  shap_script: src/python/16_shap.py   # tasks 5.4-5.5, D-41
+  shap_interaction_n: 50000    # cells per dataset for SHAP interaction values (GPU); all cells for main SHAP values
+  shap_rf_n: 2000              # cells for Random Forest TreeSHAP (CPU), ranking check against XGBoost
+  shap_groups: {land_cover: [frac_built, frac_veg, frac_barren, frac_water], spectral: [NDVI, NDBI, BSI, MNDWI, albedo],
+                terrain: [elevation], location: [dist_major_road, dist_city_centre]}
+  threshold_predictors: [NDVI, frac_veg, frac_built]   # locked (D-13 item 7): vegetation and built-up thresholds
+  threshold_bins: 40           # quantile bins of the non-zero values (+ one bin for exact zeros)
+  threshold_min_bin_cells: 50
+  threshold_smooth_bins: 5     # count-weighted running mean before locating sign changes
+  threshold_hold_bins: 2       # a crossing counts only if the sign holds for 2 bins on each side
+  threshold_min_boot_share: 0.9  # crossing reported as robust only if found in >= 90% of block-bootstrap replicates
+  bootstrap_reps: 200          # block bootstrap (10 km blocks) for importance shares and thresholds
+  path_check:                  # D-44; script src/python/16b_shap_path_check.py: does Landsat path coverage stand behind other drivers?
+    script: src/python/16b_shap_path_check.py
+    device: cpu                # both models of each pair are fitted on the same device, so their shares are comparable
+    shap_n: 50000              # random cells per epoch for SHAP (seed 42)
+    table: outputs/tables/T5_shap_path_check.csv
+    cv_table: outputs/tables/T5_path_check_cv.csv
+
+figures:                       # publication figures (Urban Climate: Elsevier artwork guidelines)
+  formats: [pdf, png]          # pdf = vector for submission; png for review
+  dpi: 600                     # raster resolution for png and embedded images
+  font: Arial
+  font_size: 7                 # pt; Elsevier minimum readable size at print width
+  width_single_mm: 90
+  width_double_mm: 190
+  show_notes: false            # method notes go in the captions, not in the figures (author, 2026-12-16)
+  colors:                      # checked with the dataviz validator (CVD and contrast), 2026-12-16
+    day: "#f47230"             # orange; below 3:1 on white, so always with a marker shape and legend entry
+    night: "#257de0"           # blue
+    epoch_ramp: ["#e6a532", "#dc5f3c", "#b8306f", "#5b3a9e"]   # 1989, 2001, 2013, 2025 (gold to violet, ordered; validator pass 2026-12-16)
+    landsat: "#2a7f62"         # single Landsat series (SUHI chart)
+    from_barren: "#cfa555"     # built-up gain from barren (land_change c); validator pass with the vegetation green
+    gain: "#d6604d"            # SHAP change: larger share (RdBu pole, validator pass with loss)
+    loss: "#4393c3"            # SHAP change: smaller share
+    not_sig: "#cfcfcf"         # CI includes zero
+    groups: {land_cover: "#4d9221", spectral: "#2b7bba", terrain: "#d08c2e", location: "#8e3b9f"}   # SHAP predictor groups; validator pass (terrain gold: contrast warning, always with labels)
+    ink: "#191919"
+    ink_secondary: "#666666"
+    grid: "#e7e7e7"
+    axis: "#c2c2c2"
+  predictor_labels: {frac_built: Built-up fraction, frac_veg: Vegetation fraction, frac_barren: Barren fraction,
+                     frac_water: Water fraction, NDVI: NDVI, NDBI: NDBI, BSI: BSI, MNDWI: MNDWI, albedo: Albedo,
+                     elevation: Elevation, dist_major_road: Distance to major road,
+                     dist_city_centre: Distance to city centre}
+  group_labels: {land_cover: Land-cover fractions, spectral: Spectral indices and albedo, terrain: Terrain,
+                 location: Location}
+  shap_maps:                   # 18_shap_maps.py: small multiples, one row per SHAP band, identical classes along a row
+    landsat: {datasets: [landsat90_1989, landsat90_2001, landsat90_2013, landsat90_2025],
+              titles: ["1989", "2001", "2013", "2025"],
+              rows: {group_land_cover: 0.5, NDVI: 0.8, dist_city_centre: 1.0}}   # outer class edge (C) per row
+    modis: {datasets: [modis1km_2013_day, modis1km_2013_night, modis1km_2025_day, modis1km_2025_night],
+            titles: [2013 day, 2013 night, 2025 day, 2025 night],
+            rows: {frac_built: 0.5, MNDWI: 1.0, dist_city_centre: 2.0}}
+    # outer edge = pooled 98th percentile of |SHAP| over the row's panels, rounded (2026-12-16);
+    # classes: < -E, -E to -E/2, -E/2 to -E/5, -E/5 to +E/5 (neutral), ... , > +E
+    class_fractions: [0.2, 0.5, 1.0]
+    cmap: RdBu_r               # ColorBrewer diverging (CVD-safe), red = raises LST, blue = lowers LST
+    nodata_color: "#bdbdbd"    # inside the AOI but no valid cell (e.g. 1989 saturated desert, D-39)
+    scale_bar_km: 20
+  maps:                        # 19_fig_maps.py (paper Figures 3, 5, 6, 8, 9 and supplementary S1)
+    lulc_colors: {1: "#b2182b", 2: "#4d9221", 3: "#f2e6cf", 4: "#2166ac"}   # built-up, vegetation, barren, water; CVD all-pairs pass (barren = light background class)
+    lulc_labels: {1: Built-up, 2: Vegetation, 3: Barren, 4: Water}
+    lst_band: LST_ged
+    lst_breaks_C: [44, 46, 48, 50, 52, 54, 56]          # identical for all epochs (pooled 1st to 99th percentile 42.6 to 56.6 C)
+    lst_cmap: YlOrRd
+    trend_relative_breaks: [-1.0, -0.5, -0.25, 0.25, 0.5, 1.0]   # C per decade, symmetric (2nd to 98th percentile -1.03 to 1.00)
+    trend_absolute_breaks: [1.0, 1.5, 2.0, 2.5, 3.0]             # C per decade (2nd to 98th percentile 0.73 to 2.85)
+    trend_variants: [relative, absolute]
+    zone_labels: ["Extreme cool (z < -2)", "Strong cool (-2 to -1)", "Weak cool (-1 to 0)", "Weak hot (0 to 1)",
+                  "Strong hot (1 to 2)", "Extreme hot (z > 2)"]
+    zone_cmap: RdBu_r
+    gi_colors: {hot: "#b2182b", cold: "#2166ac", ns: "#e0e0e0"}
+    nonsig_color: "#d9d9d9"
+    nodata_color: "#969696"    # inside the AOI but no valid value (darker than the not-significant grey)
+    urban_crop_margin_m: 3000  # urban-core figures are cropped to the core extent plus this margin
+    scale_bar_km: {aoi: 20, urban: 5}
+  study_area:                  # 21_fig_study_area.py (Figure 1): (a) locator, (b) study area over shaded elevation
+    width_ratio_a: 0.31        # panel (a) width as a share of the figure width; (b) takes the rest after the gap
+    gap_in: 0.42               # inches between (a) and (b), room for the zoom lines ((b) latitude labels on the right)
+    frame_color: "#1a1a1a"
+    box_color: "#d7301f"       # study-area box in (a) and the zoom lines
+    graticule_color: "#9a9a9a"
+    # (b) study area
+    dem_res_m: 30
+    dem_colors: ["#f7f1e1", "#ecdcb4", "#dcc08a", "#c69e62", "#a27445", "#74502f"]   # earth tones, low to high
+    hillshade: {azimuth: 315, altitude: 45, vert_exag: 2.5}   # blended with the colours (LightSource soft mode)
+    margin_frac: 0.02          # empty margin around the study area inside the frame
+    extra_right_frac: 0.07     # extra margin on the right (share of the study-area width): room for the legend
+    graticule_deg: 0.2         # = 12 minutes; labels in degrees and minutes
+    road_color: "#4d4d4d"
+    reference_color: "#2166ac"
+    reference_hatch: "//////"  # reference zone hatched (a fill would mix with the elevation colours)
+    core_color: "#b2182b"
+    centre_color: "#ffffff"
+    boundary_lw: 0.9
+    scale_bar_km: 20
+    cbar_box: [0.04, 0.09, 0.26, 0.032]   # elevation colour bar [x, y, w, h] in (b) axes fraction (empty SW corner)
+    # (a) locator
+    locator:
+      countries_shp: data/external/natural_earth/ne_10m_admin_0_countries.shp   # Natural Earth 1:10m v5.1.1
+      country_a3: SAU
+      regions_shp: data/raw/boundary/sa_shp/sa.shp   # Saudi regions, simplemaps.com (CC BY 4.0, 2024)
+      region_name: Ar Riyad      # region shaded darker (Riyadh Region)
+      crs: "+proj=laea +lat_0=23 +lon_0=46 +datum=WGS84 +units=m"   # Lambert azimuthal equal-area centred on Arabia
+      lonlat_box: [31, 60, 12, 33]   # lon min, lon max, lat min, lat max shown
+      graticule_deg: 10
+      scale_bar_km: 500
+      sea_color: "#dbe8f4"
+      land_color: "#ffffff"
+      border_color: "#8c8c8c"
+      country_color: "#f3e5c8"
+      region_color: "#dfc28e"
+      region_line: "#c4a878"
+      aoi_color: "#1a1a1a"        # study-area boundary, filled, inside the red box
+      box_pad_deg: 0.35          # red box drawn this far (degrees) outside the study-area bounds
+      sea_text: "#3b6a99"
+      labels:                    # [text, lon, lat, rotation, kind]; kind: country, main or sea
+        - [SAUDI ARABIA, 43.6, 22.6, 0, main]
+        - [Iraq, 43.2, 32.0, 0, country]
+        - [Iran, 54.6, 31.0, 0, country]
+        - [Egypt, 32.8, 26.2, 0, country]
+        - [Sudan, 33.6, 18.6, 0, country]
+        - [Yemen, 46.8, 15.3, 0, country]
+        - [Oman, 57.3, 21.0, 0, country]
+        - [UAE, 54.3, 23.7, 0, country]
+        - [Red Sea, 38.5, 20.2, -60, sea]
+        - [Persian Gulf, 51.6, 27.1, -30, sea]
+        - [Arabian Sea, 56.4, 16.2, 0, sea]
+  workflow:                    # 22_fig_workflow.py (Figure 2): standard flowchart symbols, muted professional palette
+    terminator: "#1f3a5f"      # start / end (navy fill, white text)
+    data: ["#e3edf7", "#3a6ea5"]       # [fill, edge] input data (parallelogram)
+    process: ["#ffffff", "#1f3a5f"]    # process (rectangle)
+    decision: ["#fcefd9", "#b7791f"]   # decision (diamond)
+    output: ["#e4f2ea", "#2f7d55"]     # output (document shape)
+    band: ["#f2f5f9", "#fafbfc"]       # alternating stage bands
+    strip: "#334e68"           # stage label strip
+    connector: "#4a5568"
+    ink: "#1a202c"
+
+manuscript:                    # src/python/23_build_docs.py: manuscript and supplementary Word files
+  main_sections: [manuscript/00-title-page.md, manuscript/01-introduction.md, manuscript/02-study-area.md,
+                  manuscript/03-data-and-methods.md, manuscript/04-results.md, manuscript/05-discussion.md,
+                  manuscript/06-conclusions.md, manuscript/07-declarations.md]
+  supp_sections: [manuscript/s0-supplementary-intro.md]
+  captions: manuscript/captions.md
+  bib: manuscript/references.bib
+  out_dir: outputs/manuscript
+  main_docx: Riyadh_SUHI_manuscript.docx
+  supp_docx: Riyadh_SUHI_supplementary.docx
+  supp_title: "Supplementary material"
+  page: {width_cm: 21.59, height_cm: 27.94, margin_side_cm: 2.2225, margin_top_cm: 2.54}   # as Proposal_Riyadh_Urban_Heat.docx
+  table_header_fill: E7EEF5    # header row shading of the proposal
+  copies: {main: Proposal/Manuscript_Riyadh_Urban_Heat.docx, supp: Proposal/Supplementary_Riyadh_Urban_Heat.docx}   # D-46
+  font: {name: Times New Roman, size_pt: 12, table_size_pt: 9, supp_table_size_pt: 8}
+  line_spacing: 1.5
+  line_numbers: false          # as the proposal; set true for the review copy
+  figure_width_cm: 16.0        # text width of A4 with 2.5 cm margins
+  figure_placement: after_first_citation   # figures and tables follow the paragraph that first cites them
+  default_figure_section: {"Fig. 1": "2. Study Area"}   # figures not yet cited are placed at the end of this section
+  keep_table_rows: 30          # tables up to this many rows are kept on one page
+  highlight_todo: true         # TODO text highlighted yellow in the Word files

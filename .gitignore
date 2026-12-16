@@ -1,0 +1,27 @@
+data/raw/
+data/interim/
+data/processed/
+outputs/
+*.tif
+*.img
+__pycache__/
+.ipynb_checkpoints/
+.env
+~$*
+_to_delete/
+
+# stand-alone figure package: copied data and rendered figures (unpublished)
+src/PaperFig_src/Data/
+src/PaperFig_src/Figures/
+
+# public repository holds code only (author's decision, 2026-12-16): no data, results, drafts or notes
+data/
+Proposal/
+docs/
+manuscript/
+notebooks/
+HANDOVER.md
+prompt.md
+/-
+*.docx
+*.parquet
