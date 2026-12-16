@@ -55,4 +55,4 @@ Code: MIT licence (see `LICENSE`). Third-party data keep their own licences.
 
 ## Citation
 
-TODO: citation and DOI after publication.
+citation and DOI after publication.
